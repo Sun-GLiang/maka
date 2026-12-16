@@ -301,7 +301,7 @@ export const activate: UiModule<JSX.Element>['activate'] = (context) => {
       imageGeneration.refresh();
     },
   };
-  const configurationWorkspace = createConfigurationWorkspace(operations);
+  const configurationWorkspace = createConfigurationWorkspace(operations, host);
   const roles = createRoleSettings(host, operations, configurationWorkspace, restored?.roles);
   const skills = createSkillSettings(host, operations, configurationWorkspace);
   const mcp = createMcpSettings(host, operations, configurationWorkspace);

@@ -24,6 +24,7 @@ import {
   createAnimatedValue,
   Easing,
   effect,
+  host as nativeShell,
   lifecycle,
   reduceMotion,
   Scroll,
@@ -99,7 +100,7 @@ import {
   fontWeights,
   fontSizes,
 } from './ui';
-import { inlineTitleBar, topChromeBar } from './chrome';
+import { inlineTitleBar, ownTitleBar, topChromeBar } from './chrome';
 import { WorkspacePicker } from './WorkspacePicker';
 import { ContextMenu, Input } from './Workbench';
 import { ModalDialog, DialogHeader, DialogFooter, hasOpenModalSurface } from './ModalDialog';
@@ -340,6 +341,7 @@ export function createRoomWorkspace(options: {
   const createWorkspace = signal<AgentWorkspaceSelection | null>(null);
   const createWorkspaceLabel = signal('');
   const choosingWorkspace = signal(false);
+  const pickingWorkspace = signal(false);
   const createBusy = signal(false);
   const renaming = signal<AgentSession | null>(null);
   let renameInput: InputRef | undefined;
@@ -474,10 +476,44 @@ export function createRoomWorkspace(options: {
     }
   };
 
+  const applyChosenWorkspace = async (workspace: AgentWorkspaceSelection) => {
+    createWorkspace.set(workspace);
+    if ('path' in workspace && typeof workspace.path === 'string') {
+      createWorkspaceLabel.set(workspaceTailName(workspace.path));
+    }
+    choosingWorkspace.set(false);
+    if (createTitle().trim()) await create(workspace);
+  };
+
+  const pickWorkspace = async () => {
+    if (!alive || !creating() || createBusy() || pickingWorkspace()) return;
+    if (!ownTitleBar || host.localFolderPicker === false) {
+      choosingWorkspace.set(true);
+      return;
+    }
+    pickingWorkspace.set(true);
+    error.set('');
+    let chosen: string | null = null;
+    try {
+      const folderParams = host.wslDistro ? { wslDistro: host.wslDistro } : {};
+      chosen = (await nativeShell.call('workspace.chooseFolder', folderParams, {
+        timeout: 0,
+      })) as string | null;
+    } catch (reason) {
+      if (alive) error.set(reasonText(reason));
+      return;
+    } finally {
+      if (alive) pickingWorkspace.set(false);
+    }
+    if (chosen && alive && creating()) {
+      await applyChosenWorkspace({ kind: 'directory', path: chosen });
+    }
+  };
+
   const submitCreate = async () => {
     const ws = createWorkspace();
     if (ws) await create(ws);
-    else choosingWorkspace.set(true);
+    else await pickWorkspace();
   };
 
   const rename = async () => {
@@ -996,7 +1032,7 @@ export function createRoomWorkspace(options: {
           size="form"
           onOpen={() => createInput?.focus()}
           onCancel={() => {
-            if (!createBusy()) creating.set(false);
+            if (!createBusy() && !pickingWorkspace()) creating.set(false);
           }}
         >
           <DialogHeader title={tr('New room')} />
@@ -1045,7 +1081,8 @@ export function createRoomWorkspace(options: {
               </Text>
               <Button
                 accessibilityLabel={tr('Change workspace')}
-                onPress={() => choosingWorkspace.set(true)}
+                disabled={createBusy() || pickingWorkspace()}
+                onPress={() => void pickWorkspace()}
                 style={controlStyle()}
               >
                 <Text style={{ ...captionTextStyle, color: C.accentText }}>
@@ -1062,13 +1099,13 @@ export function createRoomWorkspace(options: {
               label={tr('Cancel')}
               tone="quiet"
               onPress={() => creating.set(false)}
-              disabled={createBusy()}
+              disabled={createBusy() || pickingWorkspace()}
             />
             <ActionButton
               label={tr('New room')}
               tone="primary"
               onPress={() => void submitCreate()}
-              disabled={createBusy() || !createTitle().trim()}
+              disabled={createBusy() || pickingWorkspace() || !createTitle().trim()}
             />
           </DialogFooter>
         </ModalDialog>
@@ -1082,14 +1119,7 @@ export function createRoomWorkspace(options: {
             choosingWorkspace.set(false);
             return true;
           }}
-          create={async (workspace) => {
-            createWorkspace.set(workspace);
-            if ('path' in workspace && typeof workspace.path === 'string') {
-              createWorkspaceLabel.set(workspaceTailName(workspace.path));
-            }
-            choosingWorkspace.set(false);
-            if (createTitle().trim()) await create(workspace);
-          }}
+          create={applyChosenWorkspace}
         />
       </If>
 
